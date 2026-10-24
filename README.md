@@ -8,6 +8,7 @@
 | `PR2_Proteus/` | ПР2 «Подключение внешней памяти и периферии» — EEPROM 24LC64 и DS1307 по I²C | ячейка 0x0040, байт 0x78, регистр DS1307 — минуты (0x01) |
 | `PR3_Proteus/` | ПР3 «Формирование интервалов таймером TIM2» | T1 = 90 мс, T2 = 45 мс, диагностика CEN = 0 |
 | `PR4_Proteus/` | ПР4 «Последовательный обмен» — USART1 | 38400 бит/с, опрос, команда E, диагностика «PA9 как обычный GPIO» |
+| `LAB2_7seg/` | ЛР2 «Порты ввода/вывода. Управление семисегментным индикатором» — STM32F100, PA0–PA7 сегменты, PC0–PC3 катоды, PB0 переключатель | статика, динамика 2026, переключение 2026 ↔ 2006, точка dp, счётчик ММ.СС |
 | `tools/` | построение схем и отчётов | |
 
 ## Состав
@@ -47,3 +48,10 @@ cd PR4_Proteus/firmware && make && uv run --with unicorn --with pyelftools pytho
 ```
 
 Скрипты схем завершаются с ошибкой, если соединения не совпали с заданными.
+
+ЛР2:
+
+```sh
+cd LAB2_7seg/firmware && make && uv run --with unicorn --with pyelftools python emulate_7seg.py \
+  && uv run --with matplotlib python plot_7seg.py && cd ../schematic && python3 draw.py
+```
