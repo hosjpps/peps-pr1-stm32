@@ -3,12 +3,12 @@
  * сравнение плавающего входа и входа с подтягивающим резистором.
  *
  * Схема (как в базовой схеме преподавателя): кнопка BUTTON без фиксации
- * замыкает PA0 на GND, светодиод через резистор 220 Ом на PA1.
- * Кнопка при отпускании оставляет вход неподключённым, поэтому PA0
+ * замыкает PA8 на GND, светодиод через резистор 220 Ом на PA9.
+ * Кнопка при отпускании оставляет вход неподключённым, поэтому PA8
  * настроен как вход с внутренней подтяжкой к VDD (~40 кОм).
  *
- * Логика инверсная по входу: кнопка отпущена -> PA0 = 1 -> светодиод погашен;
- * кнопка нажата -> PA0 = 0 -> светодиод горит.
+ * Логика инверсная по входу: кнопка отпущена -> PA8 = 1 -> светодиод погашен;
+ * кнопка нажата -> PA8 = 0 -> светодиод горит.
  */
 #include "stm32f10x.h"
 
@@ -37,29 +37,29 @@ int main(void)
     SET_BIT(RCC->APB2ENR, RCC_APB2ENR_IOPAEN);
 
     /*
-     * PA0 — вход с подтяжкой: MODE0 = 00, CNF0 = 10.
-     * Направление подтяжки на STM32F1 задаёт бит ODR0: 1 — к VDD, 0 — к GND.
+     * PA8 — вход с подтяжкой: MODE8 = 00, CNF8 = 10.
+     * Направление подтяжки на STM32F1 задаёт бит ODR8: 1 — к VDD, 0 — к GND.
      */
-    MODIFY_REG(GPIOA->CRL,
-               GPIO_CRL_MODE0 | GPIO_CRL_CNF0,
-               GPIO_CRL_CNF0_1);
-    GPIOA->BSRR = GPIO_BSRR_BS0;
+    MODIFY_REG(GPIOA->CRH,
+               GPIO_CRH_MODE8 | GPIO_CRH_CNF8,
+               GPIO_CRH_CNF8_1);
+    GPIOA->BSRR = GPIO_BSRR_BS8;
 
-    /* PA1 — выход push-pull 2 МГц: MODE1 = 10, CNF1 = 00. */
-    MODIFY_REG(GPIOA->CRL,
-               GPIO_CRL_MODE1 | GPIO_CRL_CNF1,
-               GPIO_CRL_MODE1_1);
-    GPIOA->BSRR = GPIO_BSRR_BR1;
+    /* PA9 — выход push-pull 2 МГц: MODE9 = 10, CNF9 = 00. */
+    MODIFY_REG(GPIOA->CRH,
+               GPIO_CRH_MODE9 | GPIO_CRH_CNF9,
+               GPIO_CRH_MODE9_1);
+    GPIOA->BSRR = GPIO_BSRR_BR9;
 
     while (1)
     {
-        if (READ_BIT(GPIOA->IDR, GPIO_IDR_IDR0) == 0U)
+        if (READ_BIT(GPIOA->IDR, GPIO_IDR_IDR8) == 0U)
         {
-            GPIOA->BSRR = GPIO_BSRR_BS1;
+            GPIOA->BSRR = GPIO_BSRR_BS9;
         }
         else
         {
-            GPIOA->BSRR = GPIO_BSRR_BR1;
+            GPIOA->BSRR = GPIO_BSRR_BR9;
         }
     }
 }

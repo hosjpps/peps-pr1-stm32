@@ -14,7 +14,6 @@ from matplotlib.patches import FancyBboxPatch, Rectangle  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIM = os.path.join(HERE, "..", "sim")
 BLUE, RED, GREY, GREEN = "#1f4e9c", "#a01010", "#777777", "#0a6a0a"
-STARTUP = "PR4-01 STM32 READY\r\n"
 
 
 def ru(x, nd=1):
@@ -65,113 +64,109 @@ def arrow(ax, x0, x1, y, text, color=GREEN, fs=6.2, dy=0.0):
     ax.text((x0 + x1) / 2, y - 0.07 + dy, text, ha="center", va="top", fontsize=fs, color=color)
 
 
-# ------------------------------------------------------------------ 1. кадр 'A' при 2400
-def plot_frame_a(R):
+# ------------------------------------------------------------------ 1. кадр 'E' при 38400
+def plot_frame(R):
     m = R["measure"]
     t0, tb = m["t_start"], m["tb_meas"]
-    edges = m["edges"]
-    rel = [[t - t0, v] for t, v in edges]
+    baud = round(1e6 / m["tb_nom"])
+    rel = [[t - t0, v] for t, v in m["edges"]]
     lo, hi = -0.8 * tb, 11.0 * tb
     fig, ax = plt.subplots(figsize=(6.4, 3.2))
     xs, ys = wave(rel, lo, hi)
     ax.plot(xs, ys, color=BLUE, lw=1.3, drawstyle="default")
-    bits = bits_of(0x41)
+    bits = bits_of(0x45)
     for i in range(11):
         ax.axvline(i * tb, color="#bbbbbb", lw=0.5, ls=":", ymin=0.18, ymax=0.9)
     for i, (lab, b) in enumerate(zip(LABELS, bits)):
         ax.text((i + 0.5) * tb, 1.52, lab, ha="center", va="bottom", fontsize=6.3, fontweight="bold",
                 color=RED if lab in ("START", "STOP") else "black")
         ax.text((i + 0.5) * tb, 1.28, str(b), ha="center", va="bottom", fontsize=7, color=BLUE)
-    ax.text(-0.4 * tb, 1.06, "покой", ha="center", fontsize=5.5, color=GREY)
-    # пять измеренных интервалов
-    spans = [(0, 1), (1, 2), (2, 7), (7, 8), (8, 9)]
+    ax.text(-0.35 * tb, 1.12, "покой", ha="center", fontsize=5.5, color=GREY)
+    # измеренные интервалы между фронтами (границы - по фактическим фронтам, в битах)
+    edge_bits = [round(t / tb) for t, _ in rel]
+    spans = list(zip(edge_bits[:-1], edge_bits[1:]))
     for k, (a, b) in enumerate(spans):
         arrow(ax, a * tb, b * tb, -0.3, "", fs=6.5)
         ax.text((a + b) / 2 * tb, -0.2, f"({k + 1})", ha="center", va="bottom", fontsize=6.5, color=GREEN)
         txt = ru(tb, 1) if b - a == 1 else f"{ru((b - a) * tb, 1)} / {b - a} = {ru(tb, 1)}"
-        ax.text((a + b) / 2 * tb, -0.42, txt, ha="center", va="top", fontsize=5.8, color=GREEN)
+        ax.text((a + b) / 2 * tb, -0.42, txt, ha="center", va="top", fontsize=5.0 if b - a == 1 else 5.4,
+                color=GREEN)
     ax.text(hi, -0.95, "числа под стрелками - длительность интервала / число битов, мкс", ha="right", va="top",
             fontsize=5.8, color=GREEN)
     arrow(ax, 0, 10 * tb, -1.95, f"кадр 10 бит = {ru(m['frame_meas'], 2)} мкс", color=RED, fs=7)
     ax.set_xlim(lo, hi)
     ax.set_ylim(-2.35, 2.05)
     style(ax, "t, мкс (отсчёт от стартового фронта; пунктир - границы битов)")
-    ax.set_title(f"Кадр символа 'A' (0x41) на линии PA9, 2400 бит/с: измеренная длительность бита "
+    ax.set_title(f"Кадр символа 'E' (0x45) на линии PA9, {baud} бит/с: измеренная длительность бита "
                  f"Tбит = {ru(m['tb_meas'], 3)} мкс", fontsize=7.5, loc="left")
     ax.text(-0.75 * tb, 0.0, "0", fontsize=6, color=GREY, va="center")
     ax.text(-0.75 * tb, 1.0, "1", fontsize=6, color=GREY, va="center")
     fig.tight_layout()
-    fig.savefig(os.path.join(SIM, "usart_frame_A_2400.png"), dpi=250)
+    fig.savefig(os.path.join(SIM, "usart_frame_E_38400.png"), dpi=250)
     plt.close(fig)
 
 
-# ------------------------------------------------------------------ 2. несовпадение скоростей
-def sampling_panel(ax, edges, t0, tb_rx, n_bits, title, color, true_byte, rx_byte, rx_flags, who_rx, who_tx, tb_tx):
-    """Линия edges, приёмник с битом tb_rx стартует в t0: границы битов приёмника, три выборки, результат."""
-    rel = [[t - t0, v] for t, v in edges]
-    lo, hi = -0.6 * tb_rx, (n_bits + 0.3) * tb_rx
-    xs, ys = wave(rel, lo, hi)
-    ax.plot(xs, ys, color=color, lw=1.3)
-    for i in range(n_bits + 1):
-        ax.axvline(i * tb_rx, color="#bbbbbb", lw=0.5, ls=":", ymin=0.12, ymax=0.75)
-    got = []
-    for i in range(n_bits):
-        smp = [level_at(rel, (i + k / 16) * tb_rx) for k in (7, 8, 9)]
-        for k, s in zip((7, 8, 9), smp):
-            ax.plot([(i + k / 16) * tb_rx], [s], marker="v" if s else "^", ms=3.2, color="black", zorder=5,
-                    clip_on=False)
-        maj = 1 if sum(smp) >= 2 else 0
-        got.append(maj)
-        lab = "ст" if i == 0 else ("стоп" if i == 9 else f"D{i - 1}")
-        ax.text((i + 0.5) * tb_rx, 1.55, lab, ha="center", fontsize=5.8, color=GREY)
-        ax.text((i + 0.5) * tb_rx, 1.27, str(maj), ha="center", fontsize=7.5, fontweight="bold",
-                color=GREEN if sum(smp) in (0, 3) else RED)
-    ax.text(lo, 1.27, "принято:", ha="left", fontsize=6, color="black")
-    for i, (lab, b) in enumerate(zip(LABELS, bits_of(true_byte))):
-        if (i + 1) * tb_tx > hi:
-            break
-        x = (i + 0.5) * tb_tx
-        ax.axvline(i * tb_tx, color=color, lw=0.4, ls="-", ymin=0.28, ymax=0.34)
-        ax.text(x, -0.08, f"{lab}={b}", ha="center", va="top", fontsize=4.6, color=color)
-    ax.text(hi, -0.08, "биты кадра\nпередатчика", ha="right", va="top", fontsize=5.2, color=color)
-    ax.text(lo, -0.55, f"передавал {who_tx}: 0x{true_byte:02X}   |   принял {who_rx}: 0x{rx_byte:02X} {rx_flags}",
-            fontsize=6.8, color=RED, ha="left", va="top")
-    ax.set_xlim(lo, hi)
-    ax.set_ylim(-0.95, 1.9)
-    style(ax, f"t, мкс (границы битов приёмника: {ru(tb_rx, 1)} мкс; ▼▲ - выборки 7/16, 8/16, 9/16 бита; "
-              f"красные цифры - выборки не совпали)")
-    ax.set_title(title, fontsize=7.3, loc="left")
+# ------------------------------------------------------------------ 2. диагностика: PA9 как обычный GPIO
+def trace(ax, edges, lo, hi, y0, color, label, init=1, note=None):
+    """Цифровая линия: высота 0.7, нижний уровень y0."""
+    lvl = init
+    for t, v in edges:
+        if t <= lo:
+            lvl = v
+    xs, ys = [lo], [lvl]
+    for t, v in edges:
+        if lo < t < hi:
+            xs += [t, t]
+            ys += [ys[-1], v]
+    xs.append(hi)
+    ys.append(ys[-1])
+    ax.plot(xs, [y0 + 0.7 * y for y in ys], color=color, lw=1.2)
+    ax.text(lo, y0 + 0.35, label, ha="right", va="center", fontsize=6.2, color=color)
+    if note:
+        ax.text(hi, y0 + 0.35, note, ha="left", va="center", fontsize=5.8, color=color)
 
 
-def plot_mismatch(R):
-    d = R["scenarios"]["diag_x2"]
-    # а) МК (2400) принимает 'A' от терминала (4800)
-    f = next(x for x in d["rx_frames"] if not x.get("false_start") and x["byte"] == 0xF0)
-    ph = next(p for p in d["phases"] if p["name"] == "A")
-    tb_mcu = d["tb_us"]
-    # б) терминал (4800) принимает первый символ строки запуска МК (2400)
-    st = next(p for p in d["phases"] if p["name"] == "start")
-    fe = d["tx_frames"][0]
-    tb_t = 1e6 / d["term_baud"]
-    fig, axs = plt.subplots(2, 1, figsize=(6.4, 4.6))
-    flags_a = ("(NE = 1)" if f["ne"] else "") + (" (FE = 1)" if f["fe"] else "")
-    sampling_panel(axs[0], d["rx_edges"], f["t0"], tb_mcu, 10,
-                   f"а) PA10: терминал передаёт 'A' на 4800 бит/с, приёмник МК выбирает биты с шагом 2400 бит/с",
-                   RED, 0x41, f["byte"], flags_a, "МК", "терминал", tb_t)
-    t_term = st["frames"][0]
-    flags_b = "(FE = 1)" if t_term["fe"] else ""
-    sampling_panel(axs[1], d["tx_edges"], fe[0], tb_t, 10,
-                   "б) PA9: МК передаёт 'P' (0x50) на 2400 бит/с, терминал выбирает биты с шагом 4800 бит/с",
-                   BLUE, fe[2], t_term["byte"], flags_b, "терминал", "МК", tb_mcu)
-    fig.tight_layout()
-    fig.savefig(os.path.join(SIM, "usart_mismatch.png"), dpi=250)
+def plot_pa9_gpio(R):
+    d = R["scenarios"]["diag_gpio"]
+    tb = d["tb_us"]
+    e1 = next(f for f in d["rx_frames"] if f["byte"] == 0x45)
+    wins = [("а) запуск: USART1 передаёт строку, но PA9 переведён в GPIO (CNF9 = 00, ODR9 = 0)",
+             0.0, 3 * 10 * tb + 40.0),
+            ("б) команда 'E': МК её принимает, PA1 переключается, эхо на PA9 не выходит",
+             e1["t0"] - 1.2 * tb, e1["t0"] + 26 * tb)]
+    fig, axs = plt.subplots(2, 1, figsize=(6.4, 5.2))
+    for ax, (title, lo, hi) in zip(axs, wins):
+        pad = 0.012 * (hi - lo)
+        trace(ax, d["rx_edges"], lo, hi, 3.0, RED, "PA10 (RX)\nвход от терминала")
+        trace(ax, d["txd_edges"], lo, hi, 2.0, GREEN, "TXD внутри\nUSART1")
+        trace(ax, d["tx_edges"], lo, hi, 1.0, BLUE, "вывод PA9\n(к RXD терминала)")
+        trace(ax, d["led"], lo, hi, 0.0, "#b36b00", "PA1\n(светодиод)", init=0)
+        ax.set_xlim(lo, hi)
+        ax.set_ylim(-0.2, 3.95)
+        style(ax, "t, мкс")
+        ax.set_title(title, fontsize=7.0, loc="left")
+        ax.set_xlim(lo, hi)
+    # подписи
+    lo0, hi0 = wins[0][1], wins[0][2]
+    axs[0].annotate("PA9: переход 1 → 0 при смене режима, затем постоянный 0", (48.0, 1.0), (260.0, 1.95 - 1.0 + 0.55 - 0.15),
+                    fontsize=5.6, color=BLUE, arrowprops=dict(arrowstyle="->", color=BLUE, lw=0.6), ha="left", va="center")
+    for k, (a, b, byte, *_) in enumerate(d["tx_frames"][:3]):
+        axs[0].text(a + 5 * tb, 2.82, f"'{chr(byte)}'", ha="center", fontsize=6, color=GREEN)
+    axs[1].text(e1["t0"] + 5 * tb, 3.78, "терминал передаёт 'E'", ha="center", fontsize=6, color=RED)
+    tx_e = [f for f in d["tx_frames"] if f[2] == 0x45][0]
+    axs[1].text(tx_e[0] + 5 * tb, 2.82, "эхо 'E' (в USART есть, на выводе нет)", ha="center", fontsize=6, color=GREEN)
+    led_on = next(t for t, v in d["led"] if v == 1)
+    axs[1].axvline(led_on, color="#b36b00", lw=0.6, ls="--")
+    fig.subplots_adjust(left=0.2, right=0.97, top=0.95, bottom=0.07, hspace=0.45)
+    fig.savefig(os.path.join(SIM, "usart_pa9_gpio.png"), dpi=250)
     plt.close(fig)
 
 
 # ------------------------------------------------------------------ 3. начало строки запуска
 def plot_start(R):
-    d = R["scenarios"]["v01"]
+    d = R["scenarios"]["v05"]
     tb = d["tb_us"]
+    baud = round(1e6 / R["measure"]["tb_nom"])
     fr = d["tx_frames"][:3]
     t0 = fr[0][0]
     hi = 3 * 10 * tb + 0.6 * tb
@@ -179,13 +174,13 @@ def plot_start(R):
     fig, ax = plt.subplots(figsize=(6.4, 2.2))
     xs, ys = wave(rel, -0.6 * tb, hi)
     ax.plot(xs, ys, color=BLUE, lw=1.1)
-    for k, (a, b, byte) in enumerate(fr):
+    for k, (a, b, byte, *_) in enumerate(fr):
         x0 = (a - t0)
         ax.axvline(x0, color=RED, lw=0.7, ls="--", ymin=0.1, ymax=0.9)
         ax.text(x0 + 5 * tb, 1.42, f"'{chr(byte)}' (0x{byte:02X})", ha="center", fontsize=8, fontweight="bold")
         ax.text(x0 + 0.5 * tb, 1.14, "ст", ha="center", fontsize=5.5, color=RED)
         ax.text(x0 + 9.5 * tb, 1.14, "стоп", ha="center", fontsize=5.5, color=RED)
-        arrow(ax, x0, x0 + 10 * tb, -0.25, f"кадр {ru((b - a) / 1000, 3)} мс", color=GREEN, fs=6.5)
+        arrow(ax, x0, x0 + 10 * tb, -0.25, f"кадр {ru(b - a, 0)} мкс", color=GREEN, fs=6.5)
         bits = bits_of(byte)
         for i, bt in enumerate(bits):
             ax.text(x0 + (i + 0.5) * tb, 0.5, str(bt), ha="center", va="center", fontsize=5, color=GREY)
@@ -193,10 +188,10 @@ def plot_start(R):
     ax.set_xlim(-0.6 * tb, hi)
     ax.set_ylim(-0.7, 1.85)
     style(ax, "t, мкс (от начала передачи; серые цифры - значения битов кадра: старт, D0..D7, стоп)")
-    ax.set_title("Начало строки запуска 'PR4-01 STM32 READY' на линии PA9, 2400 бит/с: первые три символа",
+    ax.set_title(f"Начало строки запуска 'PR4-05 STM32 READY' на линии PA9, {baud} бит/с: первые три символа",
                  fontsize=7.5, loc="left")
     fig.tight_layout()
-    fig.savefig(os.path.join(SIM, "usart_start_2400.png"), dpi=250)
+    fig.savefig(os.path.join(SIM, "usart_start_38400.png"), dpi=250)
     plt.close(fig)
 
 
@@ -261,38 +256,27 @@ def plot_windows(R):
     def led(sc):
         return " → ".join(str(v) for _, v in S[sc]["led"])
 
-    b = S["base"]
     window("term_base_9600.png", "9600 бод, 8N1",
-           render(full("base", ["start", "hello", "a1", "a2"])),
+           render(full("base", ["start", "hello", "c1", "c2"])),
            f"Ввод с клавиатуры терминала: Hello, A, A.   Светодиод PA1 по ходу ввода: {led('base')} (после 'A' переключается)",
            "модель Virtual Terminal, вывод эмулятора", lines=3)
-    window("term_v01_2400.png", "2400 бод, 8N1",
-           render(full("v01", ["start", "hello", "a1", "a2"])),
-           f"Ввод с клавиатуры терминала: Hello, A, A.   Светодиод PA1 по ходу ввода: {led('v01')} (после 'A' переключается)",
+    window("term_v05_38400.png", "38400 бод, 8N1",
+           render(full("v05", ["start", "hello", "c1", "c2"])),
+           f"Ввод с клавиатуры терминала: Hello, E, E.   Светодиод PA1 по ходу ввода: {led('v05')} (после 'E' переключается)",
            "модель Virtual Terminal, вывод эмулятора", lines=3)
-    d = S["diag_x2"]
-    wrong = full("diag_x2", ["start", "A", "Hello", "A2"])
-    wtxt = render(wrong).replace("\n", "↵\n")
-    # длинные строки переносим по 56 символов
-    lines_ = []
-    for ln in wtxt.split("\n"):
-        while len(ln) > 56:
-            lines_.append(ln[:56])
-            ln = ln[56:]
-        lines_.append(ln)
-    window("term_diag_4800.png", "4800 бод, 8N1 (МК: 2400)", "\n".join(lines_[:3]),
-           "Терминал на 4800 бит/с при МК на 2400 бит/с: строка запуска искажена, эхо на ввод 'A', 'Hello', 'A' отсутствует",
+    g = full("diag_gpio", ["start", "hello", "c1", "c2"])
+    assert len(g) == 1 and g[0]["fe"]
+    window("term_diag_pa9_gpio.png", "38400 бод, 8N1 (PA9 = GPIO)",
+           "▯",
+           "PA9 - обычный GPIO: строки запуска и эха нет (▯ - обрыв линии, постоянный 0). Ввод Hello, E, E: "
+           f"светодиод PA1 {led('diag_gpio')}",
            "модель Virtual Terminal, вывод эмулятора", lines=3)
-    fix = full("diag_x2", ["fix_A", "fix_Hello"])
-    window("term_fixed_2400.png", "2400 бод, 8N1",
-           render(fix), "После восстановления скорости терминала 2400 бит/с: ввод A, Hello - эхо верное",
-           "модель Virtual Terminal, вывод эмулятора", lines=2)
 
 
 def main():
     R = json.load(open(os.path.join(SIM, "results.json"), encoding="utf-8"))
-    plot_frame_a(R)
-    plot_mismatch(R)
+    plot_frame(R)
+    plot_pa9_gpio(R)
     plot_start(R)
     plot_windows(R)
     print("диаграммы построены")

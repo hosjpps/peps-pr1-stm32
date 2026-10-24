@@ -1,10 +1,10 @@
 /*
  * Практическая работа № 1. Схема ввода-вывода в Proteus.
- * Вариант А (STM32F1), индивидуальный вариант 1:
- *   PA0 — вход от переключателя SW-SPDT (порт GPIOA, регистр CRL);
- *   PA1 — выход на светодиод через резистор 220 Ом (порт GPIOA, регистр CRL).
- * Логика: на PA0 логическая 1 -> светодиод горит, логический 0 -> погашен
- * (активный высокий уровень: анод через резистор к PA1, катод на GND).
+ * Вариант А (STM32F1), индивидуальный вариант 5:
+ *   PA8 — вход от переключателя SW-SPDT (порт GPIOA, регистр CRH);
+ *   PA9 — выход на светодиод через резистор 220 Ом (порт GPIOA, регистр CRH).
+ * Логика: на PA8 логическая 1 -> светодиод горит, логический 0 -> погашен
+ * (активный высокий уровень: анод через резистор к PA9, катод на GND).
  */
 #include "stm32f10x.h"
 
@@ -30,35 +30,35 @@
 
 int main(void)
 {
-    /* Тактирование порта GPIOA: без него запись в CRL/BSRR игнорируется. */
+    /* Тактирование порта GPIOA: без него запись в CRH/BSRR игнорируется. */
     SET_BIT(RCC->APB2ENR, RCC_APB2ENR_IOPAEN);
 
     /*
-     * PA0 — плавающий цифровой вход: MODE0 = 00, CNF0 = 01.
+     * PA8 — плавающий цифровой вход: MODE8 = 00, CNF8 = 01.
      * Подтяжка не нужна: SW-SPDT всегда явно подаёт на вход VDD или GND.
      */
-    MODIFY_REG(GPIOA->CRL,
-               GPIO_CRL_MODE0 | GPIO_CRL_CNF0,
-               GPIO_CRL_CNF0_0);
+    MODIFY_REG(GPIOA->CRH,
+               GPIO_CRH_MODE8 | GPIO_CRH_CNF8,
+               GPIO_CRH_CNF8_0);
 
-    /* PA1 — выход push-pull 2 МГц: MODE1 = 10, CNF1 = 00. */
-    MODIFY_REG(GPIOA->CRL,
-               GPIO_CRL_MODE1 | GPIO_CRL_CNF1,
-               GPIO_CRL_MODE1_1);
+    /* PA9 — выход push-pull 2 МГц: MODE9 = 10, CNF9 = 00. */
+    MODIFY_REG(GPIOA->CRH,
+               GPIO_CRH_MODE9 | GPIO_CRH_CNF9,
+               GPIO_CRH_MODE9_1);
 
     /* Исходное состояние — светодиод погашен. */
-    GPIOA->BSRR = GPIO_BSRR_BR1;
+    GPIOA->BSRR = GPIO_BSRR_BR9;
 
     while (1)
     {
         /* BSRR атомарно ставит/сбрасывает один вывод без чтения ODR. */
-        if (READ_BIT(GPIOA->IDR, GPIO_IDR_IDR0) != 0U)
+        if (READ_BIT(GPIOA->IDR, GPIO_IDR_IDR8) != 0U)
         {
-            GPIOA->BSRR = GPIO_BSRR_BS1;
+            GPIOA->BSRR = GPIO_BSRR_BS9;
         }
         else
         {
-            GPIOA->BSRR = GPIO_BSRR_BR1;
+            GPIOA->BSRR = GPIO_BSRR_BR9;
         }
     }
 }

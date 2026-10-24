@@ -26,7 +26,7 @@ s.ic("VT1", "Virtual Terminal", 104, 22, 26,
      left=[(1, "RXD", "~TX"), (2, "TXD", "~RX")])
 s.ic("LA1", "Logic Analyzer", 104, 50, 26,
      left=[(1, "A", "~TX")])
-s.text(104, 15, "9600 / 2400 бод, 8N1", size=5, style="italic")
+s.text(104, 15, "9600 / 38400 бод, 8N1", size=5, style="italic")
 s.text(104, 43, "канал A - на линии PA9", size=5, style="italic")
 
 
@@ -67,6 +67,7 @@ s.part("R1", "R", 22, 74, "330 Ом", ("LED", "~LEDA"))
 s.part("HL1", "LED", 22, 94, "LED-GREEN", ("~LEDA", "GND"))
 s.text(10, 69, "светодиод (PA1)", size=5, style="italic")
 s.text(60, 100, "Питание DD1 — 3,3 В; общий провод — GND.", size=5.5)
+s.text(60, 88, "Диагностика варианта 5: вывод PA9 временно переводится в режим\nобычного GPIO программно, схема соединений не меняется.", size=5, style="italic")
 
 expected = {
     "TX": {"DD1/30", "VT1/1", "LA1/1"},

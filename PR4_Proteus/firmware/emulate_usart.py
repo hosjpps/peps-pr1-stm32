@@ -5,7 +5,7 @@ USART1, часть NVIC) - программные модели. Линии PA9 (
 длительность бита передатчика = BRR / PCLK2, приёмник ищет стартовый фронт и выбирает биты по трём выборкам
 в середине бита (16-кратная передискретизация, большинство голосов), Virtual Terminal делает то же на своей скорости.
 
-Запуск:  uv run --with unicorn --with pyelftools --with matplotlib python emulate_usart.py
+Запуск:  uv run --with unicorn --with pyelftools python emulate_usart.py
 Результаты: ../sim/results.json, ../sim/run.log
 """
 import bisect
@@ -163,11 +163,29 @@ class Gpioa:
             return self.odr
         return 0
 
+    def pa9_af(self):
+        """PA9 в режиме альтернативной функции (MODE9 != 00, CNF9 = 10/11): выводом управляет USART1."""
+        return ((self.crh >> 4) & 3) != 0 and ((self.crh >> 6) & 3) >= 2
+
+    def _pin9(self):
+        """Уровень на выводе PA9 (линия к RXD терминала): AF - сигнал TXD USART, выход GPIO - бит ODR9,
+        вход - линия не управляется (принято: покой, высокий уровень)."""
+        mode, cnf = (self.crh >> 4) & 3, (self.crh >> 6) & 3
+        if mode == 0:
+            lvl = 1
+        elif cnf >= 2:
+            lvl = self.sim.txd_line.at(self.sim.now)
+        else:
+            lvl = (self.odr >> 9) & 1
+        self.sim.tx_line.set(self.sim.now, lvl)
+
     def _set_odr(self, v):
-        old = (self.odr >> 1) & 1
+        old, old9 = (self.odr >> 1) & 1, (self.odr >> 9) & 1
         self.odr = v & 0xFFFF
         if ((self.odr >> 1) & 1) != old or not self.led:
             self.led.append([round(self.sim.now, 3), (self.odr >> 1) & 1])
+        if ((self.odr >> 9) & 1) != old9:
+            self._pin9()
 
     def write(self, uc, off, size, value, _):
         if not self._on():
@@ -175,7 +193,10 @@ class Gpioa:
         if off == 0x00:
             self.crl = value
         elif off == 0x04:
+            old9 = (self.crh >> 4) & 0xF
             self.crh = value
+            if (value >> 4) & 0xF != old9:
+                self._pin9()
         elif off == 0x0C:
             self._set_odr(value)
         elif off == 0x10:
@@ -210,9 +231,12 @@ class Usart1:
         tb = self.tb()
         if tb is None or not (self.cr1 & CR1_UE and self.cr1 & CR1_TE):
             return
-        put_frame(self.sim.tx_line, t, byte, tb)
+        put_frame(self.sim.txd_line, t, byte, tb)
+        on_pin = self.sim.gpioa.pa9_af()                # без AF сигнал TXD на вывод PA9 не попадает
+        if on_pin:
+            put_frame(self.sim.tx_line, t, byte, tb)
         self.busy_until = t + 10 * tb
-        self.tx_frames.append([round(t, 3), round(self.busy_until, 3), byte])
+        self.tx_frames.append([round(t, 3), round(self.busy_until, 3), byte, on_pin])
 
     def update(self, now):
         # передатчик: байт из TDR уходит в сдвиговый регистр, когда он освободился
@@ -339,6 +363,7 @@ class Sim:
     def __init__(self, elf_name, brr_div=1):
         self.now = 0.0
         self.tx_line, self.term_tx = Line(), Line()      # PA9 (МК -> терминал), PA10 (терминал -> МК)
+        self.txd_line = Line()                           # сигнал TXD внутри USART1 (до мультиплексора вывода PA9)
         self.rcc, self.nvic = Rcc(), Nvic()
         self.gpioa, self.usart = Gpioa(self), Usart1(self)
         self.usart.brr_div = brr_div
@@ -460,7 +485,10 @@ def text_of(frames):
 
 
 # ---------------------------------------------------------------- сценарии
-STARTUP = b"PR4-01 STM32 READY\r\n"
+STARTUP_BASE = b"PR4-01 STM32 READY\r\n"     # базовая часть: листинг 9.5 методических указаний без изменений
+STARTUP = b"PR4-05 STM32 READY\r\n"          # индивидуальная часть: вариант 5
+BAUD_V = 38400
+CMD_V = b"E"
 
 
 def boot(sim, baud):
@@ -474,21 +502,22 @@ def finish(name, sim, **extra):
     u = sim.usart
     return dict(
         name=name, brr=u.brr, cr1=u.cr1, rcc_apb2enr=sim.rcc.apb2enr, gpioa_crl=sim.gpioa.crl,
-        gpioa_crh=sim.gpioa.crh, pclk2=sim.rcc.pclk2(), tb_us=u.tb(), t_end_us=round(sim.now, 1),
+        gpioa_crh=sim.gpioa.crh, gpioa_odr=sim.gpioa.odr, pclk2=sim.rcc.pclk2(), tb_us=u.tb(),
+        t_end_us=round(sim.now, 1),
         led=sim.gpioa.led, tx_edges=sim.tx_line.edges(), rx_edges=sim.term_tx.edges(),
+        txd_edges=sim.txd_line.edges(),
         tx_frames=u.tx_frames, rx_frames=u.rx_frames, tx_lost=u.tx_lost, isr_count=sim.isr_count,
         phases=[dict(p, frames=[dict(t0=round(f["t0"], 3), byte=f["byte"], fe=f["fe"], ne=f["ne"])
                                 for f in sim.terminal_view(p)]) for p in sim.phases],
         **extra)
 
 
-def scenario_normal(name, elf, baud, brr_expect):
-    """Исправная система: терминал и МК на одной скорости. Запуск, ввод 'Hello', 'A', 'A'."""
+def scenario_normal(name, elf, baud, brr_expect, cmd):
+    """Терминал и МК на одной скорости. Запуск, ввод 'Hello', команды cmd, cmd (c1, c2)."""
     sim = Sim(elf)
     boot(sim, baud)
     frame = 10e6 / baud
-    ph = {}
-    for key, data in (("hello", b"Hello"), ("a1", b"A"), ("a2", b"A")):
+    for key, data in (("hello", b"Hello"), ("c1", cmd), ("c2", cmd)):
         sim.phase(key, baud)
         _, t_end = sim.type(data, baud, gap_bits=10)
         sim.run_until(t_end + 3 * frame)
@@ -497,41 +526,14 @@ def scenario_normal(name, elf, baud, brr_expect):
     return finish(name, sim, baud=baud, brr_expect=brr_expect)
 
 
-def scenario_mismatch(name, elf, mcu_baud, term_baud, brr_expect):
-    """Диагностика: скорость терминала не совпадает со скоростью МК; затем восстановление."""
-    sim = Sim(elf)
-    sim.phase("start", term_baud)
-    sim.run_while(lambda: len(sim.usart.tx_frames) < len(STARTUP), 5e6)
-    sim.wait_tx_idle()
-    sim.close_phase()
-    fr_t = 10e6 / term_baud
-    for key, data in (("A", b"A"), ("Hello", b"Hello"), ("A2", b"A")):
-        sim.phase(key, term_baud)
-        _, t_end = sim.type(data, term_baud, gap_bits=10)
-        sim.run_until(t_end + 3 * (10e6 / mcu_baud))
-        sim.wait_tx_idle()
-        sim.close_phase()
-    led_wrong = list(sim.gpioa.led)
-    n_rx_wrong = len(sim.usart.rx_frames)
-    # восстановление: терминал снова на скорости МК
-    for key, data in (("fix_A", b"A"), ("fix_Hello", b"Hello")):
-        sim.phase(key, mcu_baud)
-        _, t_end = sim.type(data, mcu_baud, gap_bits=10)
-        sim.run_until(t_end + 3 * (10e6 / mcu_baud))
-        sim.wait_tx_idle()
-        sim.close_phase()
-    return finish(name, sim, mcu_baud=mcu_baud, term_baud=term_baud, brr_expect=brr_expect,
-                  n_rx_wrong=n_rx_wrong, led_wrong=led_wrong, fr_t=fr_t)
-
-
-def scenario_brr_half(name, elf, baud):
-    """Для ответов на вопросы: BRR уменьшен вдвое (скорость МК вдвое выше), терминал остаётся на baud."""
+def scenario_brr_half(name, elf, baud, cmd):
+    """Дополнительно: BRR уменьшен вдвое (скорость МК вдвое выше), терминал остаётся на baud."""
     sim = Sim(elf, brr_div=2)
     sim.phase("start", baud)
     sim.run_while(lambda: len(sim.usart.tx_frames) < len(STARTUP), 5e6)
     sim.wait_tx_idle()
     sim.close_phase()
-    for key, data in (("A", b"A"), ("Hello", b"Hello")):
+    for key, data in (("cmd", cmd), ("Hello", b"Hello")):
         sim.phase(key, baud)
         _, t_end = sim.type(data, baud, gap_bits=10)
         sim.run_until(t_end + 3 * (10e6 / baud) / 2)
@@ -566,10 +568,6 @@ def measure_frame(res, byte):
     return dict(t_start=t0, t_end=t1, edges=ed, intervals=[dict(t=a, dt=b, level=c) for a, b, c in iv])
 
 
-def nominal(baud):
-    return 1e6 / baud
-
-
 def main():
     os.makedirs(SIM, exist_ok=True)
     out, ok = [], True
@@ -581,13 +579,13 @@ def main():
 
     results = {}
     scen = [
-        ("base", lambda: scenario_normal("base", "PR4_STM32_BASE", 9600, 833)),
-        ("v01", lambda: scenario_normal("v01", "PR4_STM32_V01", 2400, 3333)),
-        ("diag_x2", lambda: scenario_mismatch("diag_x2", "PR4_STM32_V01", 2400, 4800, 3333)),
-        ("diag_brr", lambda: scenario_brr_half("diag_brr", "PR4_STM32_V01", 2400)),
-        ("irq", lambda: scenario_irq("irq", "PR4_STM32_IRQ", 2400, b"ABCDEFGH")),
-        ("irq_15", lambda: scenario_irq("irq_15", "PR4_STM32_IRQ_STALL", 2400, b"ABCDEFGHIJKLMNO", True)),
-        ("irq_20", lambda: scenario_irq("irq_20", "PR4_STM32_IRQ_STALL", 2400, b"ABCDEFGHIJKLMNOPQRST", True)),
+        ("base", lambda: scenario_normal("base", "PR4_STM32_BASE", 9600, 833, b"A")),
+        ("v05", lambda: scenario_normal("v05", "PR4_STM32_V05", BAUD_V, 208, CMD_V)),
+        ("diag_gpio", lambda: scenario_normal("diag_gpio", "PR4_STM32_V05_DIAG", BAUD_V, 208, CMD_V)),
+        ("diag_brr", lambda: scenario_brr_half("diag_brr", "PR4_STM32_V05", BAUD_V, CMD_V)),
+        ("irq", lambda: scenario_irq("irq", "PR4_STM32_IRQ", BAUD_V, b"ABCDEFGH")),
+        ("irq_15", lambda: scenario_irq("irq_15", "PR4_STM32_IRQ_STALL", BAUD_V, b"ABCDEFGHIJKLMNO", True)),
+        ("irq_20", lambda: scenario_irq("irq_20", "PR4_STM32_IRQ_STALL", BAUD_V, b"ABCDEFGHIJKLMNOPQRST", True)),
     ]
     for key, fn in scen:
         results[key] = fn()
@@ -597,13 +595,16 @@ def main():
         p = next(p for p in res["phases"] if p["name"] == phase)
         return text_of(p["frames"])
 
+    S1 = "PR4-01 STM32 READY\\r\\n"
+    S5 = "PR4-05 STM32 READY\\r\\n"
+
     # ---- a) BASE 9600
     r = results["base"]
     out.append("=== a) BASE: 9600 8N1, терминал 9600 ===")
     out.append(f"BRR = {r['brr']} (0x{r['brr']:04X}), PCLK2 = {r['pclk2']} Гц, CRL = 0x{r['gpioa_crl']:08X}, "
                f"CRH = 0x{r['gpioa_crh']:08X}, APB2ENR = 0x{r['rcc_apb2enr']:04X}, CR1 = 0x{r['cr1']:04X}")
     out.append("терминал принял при запуске: " + view(r, "start"))
-    out.append("эхо 'Hello': " + view(r, "hello") + "; эхо 'A': " + view(r, "a1") + " / " + view(r, "a2"))
+    out.append("эхо 'Hello': " + view(r, "hello") + "; эхо 'A': " + view(r, "c1") + " / " + view(r, "c2"))
     out.append("светодиод PA1 (t мкс, уровень): " + str(r["led"]))
     expect("BASE: BRR = 833 = 0x0341", r["brr"] == 833 == 0x341)
     expect("BASE: PCLK2 = 8 МГц", r["pclk2"] == 8_000_000)
@@ -611,30 +612,28 @@ def main():
            "PA10 = 0x4 (вход без подтяжки)",
            (r["gpioa_crl"] >> 4) & 0xF == 2 and (r["gpioa_crh"] >> 4) & 0xF == 0xA
            and (r["gpioa_crh"] >> 8) & 0xF == 4, f"CRL=0x{r['gpioa_crl']:08X} CRH=0x{r['gpioa_crh']:08X}")
-    expect("BASE: терминал принял ровно 'PR4-01 STM32 READY\\r\\n'",
-           view(r, "start") == "PR4-01 STM32 READY\\r\\n")
+    expect("BASE: терминал принял ровно '" + S1 + "'", view(r, "start") == S1)
     expect("BASE: эхо 'Hello' и 'A' принято терминалом без искажений",
-           view(r, "hello") == "Hello" and view(r, "a1") == "A" and view(r, "a2") == "A")
+           view(r, "hello") == "Hello" and view(r, "c1") == "A" and view(r, "c2") == "A")
     expect("BASE: светодиод: 0 после инициализации, 1 после первой 'A', 0 после второй",
            [v for _, v in r["led"]] == [0, 1, 0], str(r["led"]))
     expect("BASE: ошибок приёма нет (нет FE/NE/ORE у принятых кадров)",
            all(not f.get("fe") and not f.get("ne") and not f.get("lost") for f in r["rx_frames"]))
 
-    # ---- b) V01 2400
-    r = results["v01"]
-    m = measure_frame(r, 0x41)
+    # ---- b) V05 38400
+    r = results["v05"]
+    m = measure_frame(r, 0x45)
     iv = m["intervals"]
     t_start = m["edges"][0][0]
     t_stop_rise = m["edges"][-1][0]
-    n_bits = [round(x["dt"] / (1e6 / 2400)) for x in iv]
+    tb_nom = 1e6 / BAUD_V
+    n_bits = [round(x["dt"] / tb_nom) for x in iv]
     tb_meas = (t_stop_rise - t_start) / 9
-    tb_nom = 1e6 / 2400
     frame_meas = m["t_end"] - m["t_start"]
-    # период кадров при непрерывной передаче: расстояние между стартами соседних символов строки запуска
     starts = [f[0] for f in r["tx_frames"][:len(STARTUP)]]
     period = (starts[-1] - starts[0]) / (len(starts) - 1)
-    five = [iv[0]["dt"], iv[1]["dt"], iv[2]["dt"] / 5, iv[3]["dt"], iv[4]["dt"]]
-    bits = [0] + [(0x41 >> i) & 1 for i in range(8)] + [1]
+    per_iv = [x["dt"] / n for x, n in zip(iv, n_bits)]
+    bits = [0] + [(0x45 >> i) & 1 for i in range(8)] + [1]
     dec_bits = []
     for i in range(10):
         tt = t_start + (i + 0.5) * tb_meas
@@ -644,78 +643,90 @@ def main():
                 v = e[1]
         dec_bits.append(v)
     out.append("")
-    out.append("=== b) V01: 2400 8N1, опрос, 'A' ===")
+    out.append("=== b) V05: 38400 8N1, опрос, команда 'E' ===")
     out.append(f"BRR = {r['brr']} (0x{r['brr']:04X}), расчётная скорость 8e6/BRR = {8e6 / r['brr']:.2f} бит/с, "
                f"бит = {r['tb_us']:.3f} мкс")
     out.append("терминал принял при запуске: " + view(r, "start"))
-    out.append("эхо 'Hello': " + view(r, "hello") + "; 'A': " + view(r, "a1") + " / " + view(r, "a2"))
+    out.append("эхо 'Hello': " + view(r, "hello") + "; 'E': " + view(r, "c1") + " / " + view(r, "c2"))
     out.append("светодиод PA1: " + str(r["led"]))
-    out.append("эхо-кадр 'A' на PA9 (t мкс, уровень): " + str(m["edges"]))
+    out.append("эхо-кадр 'E' на PA9 (t мкс, уровень): " + str(m["edges"]))
     out.append("интервалы между фронтами (мкс, битов): " + ", ".join(f"{x['dt']:.2f} ({n}Т)" for x, n in zip(iv, n_bits)))
-    out.append(f"Tбит по пяти интервалам: " + ", ".join(f"{x:.3f}" for x in five) + f"; среднее {sum(five) / 5:.3f} мкс")
+    out.append("Tбит по интервалам: " + ", ".join(f"{x:.3f}" for x in per_iv) + f"; среднее {sum(per_iv) / len(per_iv):.3f} мкс")
     out.append(f"Tбит по 9 битам старт..стоп = {tb_meas:.3f} мкс; кадр {frame_meas:.3f} мкс; "
                f"период кадров при непрерывной передаче {period:.3f} мкс")
     f_act = 1e6 / tb_meas
-    out.append(f"фактическая скорость {f_act:.2f} бит/с, отклонение скорости {100 * (f_act - 2400) / 2400:+.4f} %, "
+    out.append(f"фактическая скорость {f_act:.2f} бит/с, отклонение скорости {100 * (f_act - BAUD_V) / BAUD_V:+.4f} %, "
                f"отклонение длительности бита {100 * (tb_meas - tb_nom) / tb_nom:+.4f} %")
     out.append("декодирование по фронтам в середине бит: " + "".join(map(str, dec_bits)))
-    expect("V01: BRR = 3333 = 0x0D05", r["brr"] == 3333 == 0x0D05)
-    expect("V01: терминал (2400) принял 'PR4-01 STM32 READY\\r\\n'", view(r, "start") == "PR4-01 STM32 READY\\r\\n")
-    expect("V01: эхо 'Hello', 'A', 'A' без искажений",
-           view(r, "hello") == "Hello" and view(r, "a1") == "A" and view(r, "a2") == "A")
-    expect("V01: светодиод 0 -> 1 -> 0", [v for _, v in r["led"]] == [0, 1, 0], str(r["led"]))
-    expect("V01: кадр 'A': не менее пяти измеренных интервалов (измерено 5 между 6 фронтами)",
-           len(iv) >= 5 and len(m["edges"]) == 6)
-    expect("V01: интервалы кратны биту: 1, 1, 5, 1, 1 бит", n_bits[:5] == [1, 1, 5, 1, 1], str(n_bits))
-    expect("V01: Tбит = 416,625 мкс (BRR/PCLK2), отклонение от 1/2400 около -0,01 %",
-           abs(tb_meas - 416.625) < 0.01 and abs(100 * (tb_meas - tb_nom) / tb_nom + 0.01) < 0.002)
-    expect("V01: фактическая скорость 2400,24 бит/с (+0,01 %)", abs(f_act - 2400.24) < 0.01)
-    expect("V01: длительность кадра 10 бит = 4166,25 мкс", abs(frame_meas - 4166.25) < 0.01)
-    expect("V01: декодирование: старт 0, D0..D7 = 1,0,0,0,0,0,1,0, стоп 1", dec_bits == bits, str(dec_bits))
+    expect("V05: BRR = 208 = 0x00D0 (мантисса 13, дробь 0)",
+           r["brr"] == 208 == 0x00D0 and r["brr"] >> 4 == 13 and r["brr"] & 15 == 0)
+    expect("V05: PCLK2 = 8 МГц", r["pclk2"] == 8_000_000)
+    expect("V05: CRH.PA9 = 0xA (AF push-pull), PA10 = 0x4, CRL.PA1 = 0x2",
+           (r["gpioa_crh"] >> 4) & 0xF == 0xA and (r["gpioa_crh"] >> 8) & 0xF == 4 and (r["gpioa_crl"] >> 4) & 0xF == 2)
+    expect("V05: терминал (38400) принял '" + S5 + "'", view(r, "start") == S5)
+    expect("V05: эхо 'Hello', 'E', 'E' без искажений",
+           view(r, "hello") == "Hello" and view(r, "c1") == "E" and view(r, "c2") == "E")
+    expect("V05: светодиод 0 -> 1 -> 0 (только от 'E', не от 'Hello')", [v for _, v in r["led"]] == [0, 1, 0], str(r["led"]))
+    expect("V05: ошибок приёма нет (FE/NE/ORE)",
+           all(not f.get("fe") and not f.get("ne") and not f.get("lost") for f in r["rx_frames"]))
+    expect("V05: кадр 'E': 7 интервалов между 8 фронтами (не менее пяти)", len(iv) == 7 and len(m["edges"]) == 8)
+    expect("V05: интервалы кратны биту: 1, 1, 1, 1, 3, 1, 1 бит", n_bits == [1, 1, 1, 1, 3, 1, 1], str(n_bits))
+    expect("V05: Tбит = 26,000 мкс (BRR/PCLK2), отклонение от 1/38400 около -0,16 %",
+           abs(tb_meas - 26.0) < 0.001 and abs(100 * (tb_meas - tb_nom) / tb_nom + 0.16) < 0.005)
+    expect("V05: фактическая скорость 38461,54 бит/с (+0,16 %)", abs(f_act - 38461.54) < 0.01)
+    expect("V05: длительность кадра 10 бит = 260,00 мкс", abs(frame_meas - 260.0) < 0.001)
+    expect("V05: декодирование: старт 0, D0..D7 = 1,0,1,0,0,0,1,0, стоп 1", dec_bits == bits, str(dec_bits))
+    expect("V05: все 27 символов ушли на линию PA9 (20 + 5 + 2), TX на выводе",
+           len(r["tx_frames"]) == 27 and all(f[3] for f in r["tx_frames"]))
 
-    # ---- c) диагностика
-    r = results["diag_x2"]
+    # ---- c) диагностика: PA9 как обычный GPIO
+    r = results["diag_gpio"]
+    allfr = [fr for p in r["phases"] for fr in p["frames"]]
     out.append("")
-    out.append("=== c) диагностика (вариант 1): терминал 4800 при МК 2400 ===")
-    out.append("терминал (4800) при запуске МК принял: " + view(r, "start"))
-    ph = {p["name"]: p for p in r["phases"]}
-    rxf = r["rx_frames"]
-    for f in rxf:
-        if f.get("false_start"):
-            out.append(f"  приёмник МК: ложный старт при t = {f['t0']:.1f} мкс")
-        else:
-            out.append(f"  приёмник МК: t = {f['t0']:.1f} мкс, байт 0x{f['byte']:02X} ({show(f['byte'])}), "
-                       f"FE = {int(f['fe'])}, NE = {int(f['ne'])}, ORE-потеря = {int(f['lost'])}")
-    out.append("терминал после 'A' (4800) видит: " + view(r, "A") + "; после 'Hello': " + view(r, "Hello")
-               + "; после второй 'A': " + view(r, "A2"))
-    out.append("светодиод PA1 до восстановления: " + str(r["led_wrong"]) + "; в конце: " + str(r["led"]))
-    out.append("после восстановления (терминал 2400): 'A' -> " + view(r, "fix_A") + "; 'Hello' -> " + view(r, "fix_Hello"))
-    wrong = [f for f in rxf[:r["n_rx_wrong"]] if not f.get("false_start")]
-    expect("диагностика: терминал на 4800 не получает правильной строки запуска",
-           view(r, "start") != "PR4-01 STM32 READY\\r\\n")
-    expect("диагностика: МК не принял ни одного правильного символа из 'A', 'Hello', 'A' "
-           "(или принял искажённые/с ошибкой)",
-           "".join(chr(f["byte"]) for f in wrong if not f["fe"]) != "AHelloA")
-    expect("диагностика: терминал не получает правильного эха 'A'", view(r, "A") != "A")
-    expect("восстановление (терминал 2400): эхо 'A' и 'Hello' верное",
-           view(r, "fix_A") == "A" and view(r, "fix_Hello") == "Hello")
+    out.append("=== c) диагностика (вариант 5): PA9 - обычный GPIO ===")
+    out.append(f"CRH = 0x{r['gpioa_crh']:08X} (поле PA9 = 0x{(r['gpioa_crh'] >> 4) & 0xF:X}), ODR = 0x{r['gpioa_odr']:04X}, "
+               f"BRR = {r['brr']}, CR1 = 0x{r['cr1']:04X}")
+    out.append("фронты на выводе PA9 (t мкс, уровень): " + str(r["tx_edges"]))
+    out.append(f"кадров, выданных передатчиком USART1: {len(r['tx_frames'])}, из них попало на вывод PA9: "
+               f"{sum(1 for f in r['tx_frames'] if f[3])}")
+    out.append("терминал (38400) принял кадры: " + ", ".join(
+        f"0x{fr['byte']:02X}{' FE' if fr['fe'] else ''}" for fr in allfr))
+    out.append("приёмник МК (PA10): " + ", ".join(
+        f"0x{f['byte']:02X}({show(f['byte'])}){' FE' if f['fe'] else ''}{' NE' if f['ne'] else ''}" for f in r["rx_frames"]))
+    out.append("светодиод PA1: " + str(r["led"]))
+    expect("диагностика: CRH.PA9 = 0x2 (выход GPIO push-pull 2 МГц, CNF9 = 00), PA10 = 0x4",
+           (r["gpioa_crh"] >> 4) & 0xF == 2 and (r["gpioa_crh"] >> 8) & 0xF == 4, f"CRH=0x{r['gpioa_crh']:08X}")
+    expect("диагностика: USART1 включён (BRR = 208, TE/RE/UE), передатчик работает",
+           r["brr"] == 208 and r["cr1"] & 0x200C == 0x200C and len(r["tx_frames"]) == 27)
+    expect("диагностика: ни один кадр USART1 не попал на вывод PA9", not any(f[3] for f in r["tx_frames"]))
+    expect("диагностика: на PA9 один фронт 1 -> 0 при смене режима, далее постоянный 0",
+           len(r["tx_edges"]) == 1 and r["tx_edges"][0][1] == 0, str(r["tx_edges"]))
+    expect("диагностика: терминал не принял ни одного символа (только обрыв линии: код 0x00 с FE)",
+           len(allfr) == 1 and allfr[0]["byte"] == 0 and allfr[0]["fe"], str(allfr))
+    expect("диагностика: приёмник МК работает - 'Hello', 'E', 'E' приняты без ошибок",
+           "".join(chr(f["byte"]) for f in r["rx_frames"]) == "HelloEE"
+           and all(not f["fe"] and not f["ne"] and not f["lost"] for f in r["rx_frames"]))
+    expect("диагностика: светодиод реагирует на 'E': 0 -> 1 -> 0", [v for _, v in r["led"]] == [0, 1, 0], str(r["led"]))
+    r_ok = results["v05"]
+    expect("восстановление: исправная прошивка V05 - терминал получает строку и эхо",
+           view(r_ok, "start") == S5 and view(r_ok, "c1") == "E")
+    # дополнительно: BRR вдвое меньше
     r2 = results["diag_brr"]
     out.append("")
-    out.append("--- BRR уменьшен вдвое (скорость МК ~4802 бит/с), терминал 2400 ---")
+    out.append("--- дополнительно: BRR уменьшен вдвое (скорость МК ~76923 бит/с), терминал 38400 ---")
     out.append(f"BRR = {r2['brr']}, бит = {r2['tb_us']:.3f} мкс")
-    out.append("терминал принял при запуске: " + view(r2, "start") + "; после 'A': " + view(r2, "A")
+    out.append("терминал принял при запуске: " + view(r2, "start") + "; после 'E': " + view(r2, "cmd")
                + "; после 'Hello': " + view(r2, "Hello"))
     for f in r2["rx_frames"]:
         if not f.get("false_start"):
             out.append(f"  приёмник МК: байт 0x{f['byte']:02X}, FE = {int(f['fe'])}, NE = {int(f['ne'])}")
         else:
             out.append(f"  приёмник МК: ложный старт при t = {f['t0']:.1f}")
-    expect("BRR/2: BRR = 1666, терминал не получает строки запуска", r2["brr"] == 1666
-           and view(r2, "start") != "PR4-01 STM32 READY\\r\\n")
+    expect("BRR/2: BRR = 104, терминал не получает строки запуска", r2["brr"] == 104 and view(r2, "start") != S5)
 
     # ---- d) прерывание
     out.append("")
-    out.append("=== d) приём по прерыванию (листинг 9.6), 2400 8N1 ===")
+    out.append("=== d) приём по прерыванию (листинг 9.6), 38400 8N1, команда 'E' ===")
     for key in ("irq", "irq_15", "irq_20"):
         r = results[key]
         echo = view(r, "burst")
@@ -725,7 +736,7 @@ def main():
     r = results["irq"]
     expect("IRQ: 8 символов подряд приняты и возвращены без потерь, rx_overflow = 0, буфер пуст",
            view(r, "burst") == "ABCDEFGH" and r["overflow"] == 0 and r["head"] == r["tail"] and r["err_flags"] == 0)
-    expect("IRQ: обработчик вызывался 8 раз, светодиод включился от 'A'",
+    expect("IRQ: обработчик вызывался 8 раз, светодиод включился от 'E'",
            r["isr_count"] == 8 and [v for _, v in r["led"]] == [0, 1])
     r = results["irq_15"]
     expect("IRQ-15: 15 символов при остановленном главном цикле помещаются в буфер, rx_overflow = 0",
@@ -741,11 +752,10 @@ def main():
     with open(os.path.join(SIM, "run.log"), "w", encoding="utf-8") as f:
         f.write(text + "\n")
     summary = dict(
-        measure=dict(t_start=t_start, edges=m["edges"], intervals=iv, n_bits=n_bits, five=five, tb_meas=tb_meas,
+        measure=dict(t_start=t_start, edges=m["edges"], intervals=iv, n_bits=n_bits, per_iv=per_iv, tb_meas=tb_meas,
                      tb_nom=tb_nom, frame_meas=frame_meas, period=period, f_act=f_act,
-                     dev_speed_pct=100 * (f_act - 2400) / 2400, dev_tb_pct=100 * (tb_meas - tb_nom) / tb_nom,
+                     dev_speed_pct=100 * (f_act - BAUD_V) / BAUD_V, dev_tb_pct=100 * (tb_meas - tb_nom) / tb_nom,
                      dec_bits=dec_bits))
-    # то же для базовой части
     rb = results["base"]
     mb = measure_frame(rb, 0x41)
     tbb = (mb["edges"][-1][0] - mb["edges"][0][0]) / 9

@@ -2,10 +2,20 @@
  {
   "name": "normal",
   "led": 1,
-  "eeprom_read": 52,
-  "rtc_raw": 0,
-  "rtc_value": 0,
-  "eeprom_cell": 52,
+  "eeprom_read": 120,
+  "rtc_raw": 52,
+  "rtc_value": 34,
+  "cell": 64,
+  "value": 120,
+  "rtc_reg": 1,
+  "eeprom_cell": 120,
+  "eeprom_neighbors": [
+   255,
+   255
+  ],
+  "eeprom_dirty": [
+   64
+  ],
   "ds_regs": [
    0,
    52,
@@ -50,14 +60,14 @@
    {
     "t": 190.0,
     "kind": "data",
-    "value": 0,
+    "value": 64,
     "read": 0,
     "ack": true
    },
    {
     "t": 280.0,
     "kind": "data",
-    "value": 52,
+    "value": 120,
     "read": 0,
     "ack": true
    },
@@ -871,7 +881,7 @@
    {
     "t": 5710.0,
     "kind": "data",
-    "value": 0,
+    "value": 64,
     "read": 0,
     "ack": true
    },
@@ -890,7 +900,7 @@
    {
     "t": 5900.0,
     "kind": "data",
-    "value": 52,
+    "value": 120,
     "read": 1,
     "ack": false
    },
@@ -957,7 +967,7 @@
    {
     "t": 6560.0,
     "kind": "data",
-    "value": 0,
+    "value": 1,
     "read": 0,
     "ack": true
    },
@@ -976,7 +986,7 @@
    {
     "t": 6750.0,
     "kind": "data",
-    "value": 0,
+    "value": 52,
     "read": 1,
     "ack": false
    },
@@ -992,7 +1002,15 @@
   "eeprom_read": 0,
   "rtc_raw": 0,
   "rtc_value": 0,
+  "cell": 64,
+  "value": 120,
+  "rtc_reg": 1,
   "eeprom_cell": 255,
+  "eeprom_neighbors": [
+   255,
+   255
+  ],
+  "eeprom_dirty": [],
   "ds_regs": [
    128,
    0,
@@ -1039,7 +1057,15 @@
   "eeprom_read": 0,
   "rtc_raw": 0,
   "rtc_value": 0,
+  "cell": 64,
+  "value": 120,
+  "rtc_reg": 1,
   "eeprom_cell": 255,
+  "eeprom_neighbors": [
+   255,
+   255
+  ],
+  "eeprom_dirty": [],
   "ds_regs": [
    128,
    0,

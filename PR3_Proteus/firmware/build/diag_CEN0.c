@@ -6,8 +6,11 @@
 #include "stm32f1xx.h"
 
 #define CLOCK_TIMEOUT       1000000U
+/* Вариант 5 (таблица 9.9): T1 = 90 мс, T2 = 45 мс; базовая часть — 250 мс (-DTIMER_INTERVAL_MS=...). */
+#define VARIANT_T1_MS       90U
+#define VARIANT_T2_MS       45U
 #ifndef TIMER_INTERVAL_MS
-#define TIMER_INTERVAL_MS   250U      /* базовая часть; вариант 1: 50 и 25 мс (-DTIMER_INTERVAL_MS=...) */
+#define TIMER_INTERVAL_MS   VARIANT_T1_MS
 #endif
 
 volatile uint32_t g_update_count;

@@ -31,6 +31,9 @@ SR2_MSL, SR2_BUSY, SR2_TRA = 1, 2, 4
 
 BIT_US = 10.0   # 100 кГц
 
+# индивидуальный вариант 5 (таблица 9.9): должны совпадать с #define в src/main.c
+CELL, VALUE, RTC_REG = 0x0040, 0x78, 0x01
+
 
 # ---------------------------------------------------------------- шина и устройства
 @dataclass
@@ -311,7 +314,9 @@ def run_scenario(name, eeprom_addr=0x50, stuck=False, ds_addr=0x68):
     return dict(
         name=name, led=(gpioa.r[0x0C] >> 1) & 1,
         eeprom_read=rd("g_eeprom_read"), rtc_raw=rd("g_rtc_raw"), rtc_value=rd("g_rtc_value"),
-        eeprom_cell=eeprom.mem[0x0000], ds_regs=list(ds.regs[:8]),
+        cell=CELL, value=VALUE, rtc_reg=RTC_REG,
+        eeprom_cell=eeprom.mem[CELL], eeprom_neighbors=[eeprom.mem[CELL - 1], eeprom.mem[CELL + 1]],
+        eeprom_dirty=[i for i, b in enumerate(eeprom.mem) if b != 0xFF], ds_regs=list(ds.regs[:8]),
         nack_polls=eeprom.polls_nack, t_us=bus.t, sr1=i2c.sr1, sr2=i2c.sr2,
         i2c_cfg=dict(cr2_freq=i2c.cr2 & 0x3F, ccr=i2c.ccr, trise=i2c.trise, oar1=i2c.oar1, cr1=i2c.cr1),
         events=bus.events,
@@ -342,7 +347,8 @@ def main():
         out.append(f"=== сценарий: {r['name']} ===")
         out.append(f"светодиод PA1 = {r['led']}; g_eeprom_read = 0x{r['eeprom_read']:02X}; "
                    f"g_rtc_raw = 0x{r['rtc_raw']:02X}; g_rtc_value = {r['rtc_value']}")
-        out.append(f"EEPROM[0x0000] = 0x{r['eeprom_cell']:02X}; регистры DS1307 0..7: "
+        out.append(f"EEPROM[0x{CELL:04X}] = 0x{r['eeprom_cell']:02X} (соседние 0x{CELL - 1:04X}, 0x{CELL + 1:04X}: "
+                   f"{' '.join(f'{b:02X}' for b in r['eeprom_neighbors'])}); регистры DS1307 0..7: "
                    f"{' '.join(f'{b:02X}' for b in r['ds_regs'])}; NACK при ACK polling: {r['nack_polls']}; "
                    f"время на шине: {r['t_us'] / 1000:.2f} мс")
         out.append(f"I2C1: CR2.FREQ = {r['i2c_cfg']['cr2_freq']}, CCR = {r['i2c_cfg']['ccr']}, "
@@ -358,17 +364,24 @@ def main():
         ok &= bool(cond)
 
     n, w, p = results
-    expect("normal: светодиод горит, записано = считано = 0x34", n["led"] == 1 and n["eeprom_read"] == 0x34
-           and n["eeprom_cell"] == 0x34)
+    expect(f"normal: светодиод горит, записано = считано = 0x{VALUE:02X} (ячейка 0x{CELL:04X})",
+           n["led"] == 1 and n["eeprom_read"] == VALUE and n["eeprom_cell"] == VALUE)
+    expect("normal: в памяти изменена только ячейка варианта, остальные (в т.ч. соседние) = 0xFF",
+           n["eeprom_dirty"] == [CELL] and n["eeprom_neighbors"] == [0xFF, 0xFF])
+    expect(f"normal: адрес ячейки передан байтами 0x{CELL >> 8:02X}, 0x{CELL & 0xFF:02X}, затем данные 0x{VALUE:02X}",
+           [e["value"] for e in n["events"][:5] if e["kind"] in ("addr", "data")] ==
+           [0xA0, CELL >> 8, CELL & 0xFF, VALUE])
     expect("normal: ACK polling завершился, NACK-опросов > 0 и общее время записи около 5 мс",
            n["nack_polls"] > 10)
-    expect("normal: DS1307 — сек 0x00 (CH = 0), мин 0x34, часы 0x12; raw = 0x00, десятичное 0",
-           n["ds_regs"][:3] == [0x00, 0x34, 0x12] and n["rtc_raw"] == 0 and n["rtc_value"] == 0)
+    expect("normal: DS1307 — сек 0x00 (CH = 0), мин 0x34, часы 0x12; регистр варианта 0x01 (минуты): "
+           "raw = 0x34, десятичное 34",
+           n["ds_regs"][:3] == [0x00, 0x34, 0x12] and n["ds_regs"][0] & 0x80 == 0
+           and RTC_REG == 0x01 and n["rtc_raw"] == 0x34 and n["rtc_value"] == 34)
     expect("normal: SR1/SR2 без ошибок, шина свободна", n["sr1"] & 0xF00 == 0 and n["sr2"] & 3 == 0)
     expect("normal: CR2.FREQ = 8, CCR = 40, TRISE = 9", (n["i2c_cfg"]["cr2_freq"], n["i2c_cfg"]["ccr"],
                                                          n["i2c_cfg"]["trise"]) == (8, 40, 9))
     expect("wrong_address: NACK на SLA+W 0xA0, светодиод не горит, в EEPROM ничего не записано",
-           w["led"] == 0 and w["eeprom_cell"] == 0xFF
+           w["led"] == 0 and w["eeprom_cell"] == 0xFF and w["eeprom_dirty"] == []
            and any(e["kind"] == "addr" and not e["ack"] and e["value"] == 0xA0 for e in w["events"]))
     expect("no_pullup: шина занята (BUSY), на SDA/SCL нет активности, светодиод не горит",
            p["led"] == 0 and len(p["events"]) == 0 and p["sr2"] & 2)

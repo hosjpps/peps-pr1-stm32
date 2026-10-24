@@ -1,5 +1,5 @@
 /*
- * Практическая работа № 4. STM32F103C8: USART1, приём по прерыванию (листинг 9.6), 2400 8N1.
+ * Практическая работа № 4. STM32F103C8: USART1, приём по прерыванию (листинг 9.6), 38400 8N1, команда LED = 'E'.
  * Обработчик только кладёт байт в кольцевой буфер на 16 позиций; эхо и светодиод - в главном цикле.
  * Сборка PR4_STM32_IRQ_STALL (-DSTALL_LOOPS=...) задерживает чтение буфера главным циклом: так в
  * эмуляции проверяется переполнение (rx_overflow).
@@ -7,7 +7,7 @@
 #include "stm32f1xx.h"
 
 #define PCLK2_HZ 8000000UL
-#define BAUD     2400UL
+#define BAUD     38400UL
 #define USART1_BRR_VALUE ((PCLK2_HZ + BAUD / 2UL) / BAUD)
 
 static void Clock_Init_HSI8MHz(void)
@@ -102,14 +102,14 @@ int main(void)
     uint8_t data;
     Clock_Init_HSI8MHz(); GPIO_Init(); USART1_Init();
     USART1_EnableRxInterrupt();
-    USART1_SendString("PR4-01 STM32 READY\r\n");
+    USART1_SendString("PR4-05 STM32 READY\r\n");
 #ifdef STALL_LOOPS
     { volatile uint32_t i; for (i = 0; i < STALL_LOOPS; i++) { } }
 #endif
     while (1) {
         if (USART1_RxPop(&data)) {
             USART1_SendChar(data);
-            if (data == 'A') LED_Toggle();
+            if (data == 'E') LED_Toggle();
         }
     }
 }

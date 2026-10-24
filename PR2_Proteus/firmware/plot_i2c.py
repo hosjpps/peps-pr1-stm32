@@ -101,7 +101,7 @@ def draw_panel(ax, trs, title, byte_names=None):
         else:
             _, xm, lab, xa, ack, xb = n
             nm = next(names, None)
-            ax.text(xm, 9.3, lab if nm is None else lab + "\n" + nm, ha="center", va="bottom", fontsize=6)
+            ax.text(xm, 9.3, lab if nm is None else lab.split("\n")[0] + "\n" + nm, ha="center", va="bottom", fontsize=6)
             ax.axvspan(xb, xb + 80, ymin=0.04, ymax=0.16, color="#e8eefb", lw=0)
             ax.text(xa + 2, -1.3, "ACK" if ack else "NACK", ha="center", va="top", fontsize=6,
                     color="#0a6a0a" if ack else RED, fontweight="bold")
@@ -130,6 +130,8 @@ def fig(trs_list, titles, fname, names=None, height=1.9):
 def main():
     res = json.load(open(os.path.join(SIM, "results.json"), encoding="utf-8"))
     n = next(r for r in res if r["name"] == "normal")
+    cell, val, reg = n["cell"], n["value"], n["rtc_reg"]
+    hi, lo = cell >> 8, cell & 0xFF
     trs = transactions(n["events"])
     polls = [t for t in trs if len(t) == 3 and t[1]["kind"] == "addr" and t[1]["value"] == 0xA0]
     write, nacks = trs[0], [t for t in polls if not t[1]["ack"]]
@@ -140,18 +142,20 @@ def main():
     ds_r = next(t for t in trs if t[1]["kind"] == "addr" and t[1]["value"] == 0xD0
                 and any(e["kind"] == "Sr" for e in t))
     fig([[write, nacks[0]]],
-        ["Запись байта 0x34 в ячейку 0x0000 24LC64; сразу после STOP — первый опрос (NACK: идёт цикл записи)"],
-        "i2c_eeprom_write.png")
+        [f"Запись байта 0x{val:02X} в ячейку 0x{cell:04X} 24LC64; после STOP — первый опрос (NACK: цикл записи)"],
+        "i2c_eeprom_write.png", names=[[None, "адрес, ст. байт", "адрес, мл. байт", "данные"]])
     fig([[nacks[-1], ack_poll]],
         ["ACK polling: последний опрос с NACK и первый с ACK — цикл записи завершён"],
         "i2c_ack_polling.png")
     fig([[read]],
-        ["Случайное чтение ячейки 0x0000: адрес, повторный START, SLA+R, байт 0x34, NACK ведущего"],
-        "i2c_eeprom_read.png")
+        [f"Случайное чтение ячейки 0x{cell:04X}: адрес, повторный START, SLA+R, байт 0x{val:02X}, NACK ведущего"],
+        "i2c_eeprom_read.png", names=[[None, "адрес, ст. байт", "адрес, мл. байт", None, "данные (чтение)"]])
     fig([[ds_w], [ds_r]],
         ["DS1307: запись времени — указатель 0x00, секунды 0x00 (CH=0), минуты 0x34, часы 0x12",
-         "DS1307: чтение регистра секунд (адрес 0xD0 -> 0x00 -> repeated START -> 0xD1), получен 0x00"],
-        "i2c_ds1307.png")
+         f"DS1307: чтение регистра минут (0xD0 -> 0x{reg:02X} -> repeated START -> 0xD1), "
+         f"получен 0x{n['rtc_raw']:02X}"],
+        "i2c_ds1307.png", names=[[None, "указатель", "секунды", "минуты", "часы"],
+                                 [None, "указатель", None, "минуты (BCD)"]])
     print("диаграммы построены")
 
 

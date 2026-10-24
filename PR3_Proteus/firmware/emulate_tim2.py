@@ -148,6 +148,7 @@ def run_case(name, elf, events=12):
     T_us = (psc + 1) * (arr + 1) / f_tim * 1e6
     edges = [(0.0, (gpioa.r[0x0C] >> 1) & 1)]           # исходное состояние PA1 в момент запуска
     isr_calls = 0
+    cen_stopped_at = None
     sr_pending = tim.r.get(0x10, 0) & 1                  # UIF, оставшийся после инициализации
     t = 0.0
     if cen:
@@ -169,9 +170,13 @@ def run_case(name, elf, events=12):
             uc.reg_write(UC_ARM_REG_SP, saved[13])
             uc.reg_write(UC_ARM_REG_LR, saved[14])
             edges.append((t + ISR_ENTRY_CYCLES / f_tim * 1e6, (gpioa.r[0x0C] >> 1) & 1))
+            if not tim.r.get(0x00, 0) & 1:               # обработчик сбросил CEN: счётчик остановлен
+                cen_stopped_at = t
+                break
     count = int.from_bytes(uc.mem_read(syms["g_update_count"], 4), "little")
     return dict(name=name, cfg=cfg, T_calc_us=T_us, edges=edges, isr_calls=isr_calls, g_update_count=count,
-                uif_final=tim.r.get(0x10, 0) & 1, pa1_final=(gpioa.r[0x0C] >> 1) & 1, cen=cen, uie=uie, irq_en=irq_en)
+                uif_final=tim.r.get(0x10, 0) & 1, pa1_final=(gpioa.r[0x0C] >> 1) & 1, cen=cen,
+                cen_final=tim.r.get(0x00, 0) & 1, cen_stopped_at_us=cen_stopped_at, uie=uie, irq_en=irq_en)
 
 
 def intervals(edges):
@@ -181,14 +186,15 @@ def intervals(edges):
 
 CASES = [
     ("base_250ms", "PR3_base_250ms", 250),
-    ("v01_T1_50ms", "PR3_v01_T1_50ms", 50),
-    ("v01_T2_25ms", "PR3_v01_T2_25ms", 25),
-    ("diag_UIE0", "PR3_diag_UIE0", 25),
-    ("diag_NVIC_OFF", "PR3_diag_NVIC_OFF", 25),
-    ("diag_PSC3999", "PR3_diag_PSC3999", 25),
-    ("diag_ARR_PLUS100", "PR3_diag_ARR_PLUS100", 25),
-    ("diag_CEN0", "PR3_diag_CEN0", 25),
-    ("diag_UIF_KEEP", "PR3_diag_UIF_KEEP", 25),
+    ("v05_T1_90ms", "PR3_v05_T1_90ms", 90),
+    ("v05_T2_45ms", "PR3_v05_T2_45ms", 45),
+    ("diag_CEN0", "PR3_diag_CEN0", 45),
+    ("diag_CEN0_STOP", "PR3_diag_CEN0_STOP", 45),
+    ("diag_UIE0", "PR3_diag_UIE0", 45),
+    ("diag_NVIC_OFF", "PR3_diag_NVIC_OFF", 45),
+    ("diag_PSC3999", "PR3_diag_PSC3999", 45),
+    ("diag_ARR_PLUS100", "PR3_diag_ARR_PLUS100", 45),
+    ("diag_UIF_KEEP", "PR3_diag_UIF_KEEP", 45),
 ]
 
 
@@ -220,7 +226,7 @@ def main():
 
     by = {r["name"]: r for r in res}
     out.append("=== проверки ===")
-    for n, t in (("base_250ms", 250), ("v01_T1_50ms", 50), ("v01_T2_25ms", 25)):
+    for n, t in (("base_250ms", 250), ("v05_T1_90ms", 90), ("v05_T2_45ms", 45)):
         r = by[n]
         iv = r["intervals_ms"]
         expect(f"{n}: PSC = 7999, ARR = {t - 1}, CEN = 1, UIE = 1, NVIC разрешён, UIF очищен после UG",
@@ -236,13 +242,17 @@ def main():
     expect("diag_NVIC_OFF: UIE = 1, но TIM2_IRQn запрещён — прерываний нет, UIF установлен",
            d["cfg"]["dier"] & 1 and d["isr_calls"] == 0 and d["uif_final"] == 1)
     d = by["diag_PSC3999"]
-    expect("diag_PSC3999: интервал вдвое короче заданного (12,5 мс)",
-           all(abs(x - 12.5) < 1e-3 for x in d["intervals_ms"]) and d["cfg"]["psc"] == 3999)
+    expect("diag_PSC3999: интервал вдвое короче заданного (22,5 мс)",
+           all(abs(x - 22.5) < 1e-3 for x in d["intervals_ms"]) and d["cfg"]["psc"] == 3999)
     d = by["diag_ARR_PLUS100"]
-    expect("diag_ARR_PLUS100: интервал 125 мс вместо 25 мс", all(abs(x - 125) < 1e-3 for x in d["intervals_ms"]))
+    expect("diag_ARR_PLUS100: интервал 145 мс вместо 45 мс", all(abs(x - 145) < 1e-3 for x in d["intervals_ms"]))
     d = by["diag_CEN0"]
     expect("diag_CEN0: счётчик не запущен (CEN = 0), фронтов нет, UIF не устанавливается",
            d["cen"] == 0 and len(d["edges"]) == 1 and d["isr_calls"] == 0 and d["uif_final"] == 0)
+    d = by["diag_CEN0_STOP"]
+    expect("diag_CEN0_STOP: 6 событий (5 интервалов по 45 мс), после 6-го CEN сброшен — счётчик остановлен, новых фронтов нет",
+           d["cen"] == 1 and d["cen_final"] == 0 and d["isr_calls"] == 6 and d["g_update_count"] == 6
+           and len(d["edges"]) == 7 and all(abs(x - 45) < 1e-3 for x in d["intervals_ms"]))
     d = by["diag_UIF_KEEP"]
     expect("diag_UIF_KEEP: UIF не очищен после UG — первое прерывание происходит сразу (t ≈ 0), а не через T",
            d["isr_calls"] >= 1 and d["edges"][1][0] < 10.0)

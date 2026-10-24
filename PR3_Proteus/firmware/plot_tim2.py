@@ -27,7 +27,7 @@ def trace(edges, t_end):
     return xs, ys
 
 
-def panel(ax, r, t_end, title, show_meas=True, note=None):
+def panel(ax, r, t_end, title, show_meas=True, note=None, mark=None):
     xs, ys = trace(r["edges"], t_end)
     ax.plot(xs, ys, color=RED, lw=1.1)
     ax.set_ylim(-0.8, VDD + 2.3)
@@ -52,6 +52,9 @@ def panel(ax, r, t_end, title, show_meas=True, note=None):
                         arrowprops=dict(arrowstyle="<->", lw=0.6, color="#0b4ea2"))
             ax.text((ts[0] + ts[2]) / 2, VDD + 2.2, f"период {ts[2] - ts[0]:.3f} мс".replace(".", ","), ha="center", va="bottom",
                     fontsize=5.6, color="#0b4ea2")
+    if mark:
+        ax.axvline(mark[0], color=RED, lw=0.8, ls="--")
+        ax.text(mark[0] + t_end * 0.01, VDD / 2, mark[1], ha="left", va="center", fontsize=6.2, color=RED)
     if note:
         ax.text(t_end * 0.5, VDD / 2, note, ha="center", va="center", fontsize=7,
                 bbox=dict(boxstyle="round", fc="#fff8dc", ec="#999999", lw=0.5))
@@ -66,25 +69,34 @@ def save(fig, name):
 def main():
     res = {r["name"]: r for r in json.load(open(os.path.join(SIM, "results.json"), encoding="utf-8"))}
     for key, T, fname, ttl in (("base_250ms", 250, "tim2_base.png", "Базовая часть: T = 250 мс (ARR = 249)"),
-                               ("v01_T1_50ms", 50, "tim2_T1.png", "Вариант 1, T1 = 50 мс (ARR = 49)"),
-                               ("v01_T2_25ms", 25, "tim2_T2.png", "Вариант 1, T2 = 25 мс (ARR = 24)")):
+                               ("v05_T1_90ms", 90, "tim2_T1.png", "Вариант 5, T1 = 90 мс (ARR = 89)"),
+                               ("v05_T2_45ms", 45, "tim2_T2.png", "Вариант 5, T2 = 45 мс (ARR = 44)")):
         fig, ax = plt.subplots(figsize=(6.3, 2.2))
         panel(ax, res[key], T * 7.4, ttl + ": фронты PA1 (интервалы между ними, мс)")
         ax.set_xlabel("t, мс (от запуска счётчика)", fontsize=6.5)
         save(fig, fname)
-    items = (("diag_UIE0", "UIE = 0: прерывание запрещено — фронтов нет (флаг UIF установлен)", "нет фронтов: SR.UIF = 1"),
-             ("diag_NVIC_OFF", "NVIC выкл.: TIM2_IRQn запрещён — фронтов нет", "нет фронтов: SR.UIF = 1"),
-             ("diag_PSC3999", "PSC = 3999: интервал 12,5 мс вместо 25 мс", None),
-             ("diag_ARR_PLUS100", "ARR + 100: интервал 125 мс вместо 25 мс", None),
-             ("diag_CEN0", "CEN = 0: счётчик остановлен — фронтов нет", "нет фронтов: CNT не изменяется"),
-             ("diag_UIF_KEEP", "UIF не очищен после UG: первое прерывание сразу, до истечения интервала", None))
-    for part, (sel, fname) in enumerate((((0, 1, 4), "tim2_diag1.png"), ((2, 3, 5), "tim2_diag2.png"))):
-        fig, axs = plt.subplots(3, 1, figsize=(6.3, 4.9), sharex=True)
-        for ax, i in zip(axs, sel):
-            k, ttl, note = items[i]
-            panel(ax, res[k], 150, ttl, show_meas=note is None, note=note)
+
+    def group(fname, items, t_end, h):
+        fig, axs = plt.subplots(len(items), 1, figsize=(6.3, h), sharex=True)
+        for ax, (k, ttl, note, mark) in zip(axs, items):
+            panel(ax, res[k], t_end, ttl, show_meas=note is None, note=note, mark=mark)
         axs[-1].set_xlabel("t, мс (от запуска счётчика), диаграммы в одном масштабе", fontsize=6.5)
         save(fig, fname)
+
+    t_stop = res["diag_CEN0_STOP"]["edges"][-1][0] / 1000
+    group("tim2_diag_cen.png", (
+        ("diag_CEN0", "CEN = 0 (вариант 5): бит CEN не установлен — счётчик не запущен, фронтов нет",
+         "нет фронтов: CNT = 0 не изменяется, UIF = 0", None),
+        ("diag_CEN0_STOP", "CEN = 0 в работе: счётчик остановлен после 6-го события — фронты прекращаются", None,
+         (t_stop, "CEN сброшен, счётчик остановлен")),
+        ("v05_T2_45ms", "Конфигурация восстановлена (CEN = 1): интервал T2 = 45 мс подтверждён", None, None)), 400, 5.4)
+    group("tim2_diag1.png", (
+        ("diag_UIE0", "UIE = 0: прерывание запрещено — фронтов нет (флаг UIF установлен)", "нет фронтов: SR.UIF = 1", None),
+        ("diag_NVIC_OFF", "NVIC выкл.: TIM2_IRQn запрещён — фронтов нет", "нет фронтов: SR.UIF = 1", None),
+        ("diag_PSC3999", "PSC = 3999: интервал 22,5 мс вместо 45 мс", None, None)), 160, 4.9)
+    group("tim2_diag2.png", (
+        ("diag_ARR_PLUS100", "ARR + 100: интервал 145 мс вместо 45 мс", None, None),
+        ("diag_UIF_KEEP", "UIF не очищен после UG: первое прерывание сразу, до истечения интервала", None, None)), 450, 3.5)
     print("диаграммы построены")
 
 

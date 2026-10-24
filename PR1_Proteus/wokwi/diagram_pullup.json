@@ -9,9 +9,9 @@
     { "type": "wokwi-led", "id": "led1", "top": 45, "left": 215, "attrs": { "color": "green" } }
   ],
   "connections": [
-    [ "btn1:2.r", "stm32:A0", "green", [ "h20", "*" ] ],
+    [ "btn1:2.r", "stm32:A8", "green", [ "h20", "*" ] ],
     [ "btn1:1.l", "stm32:GND.3", "black", [ "h-20", "v-270", "h95", "*" ] ],
-    [ "stm32:A1", "r1:1", "green", [] ],
+    [ "stm32:A9", "r1:1", "green", [] ],
     [ "r1:2", "led1:A", "green", [] ],
     [ "led1:C", "stm32:GND.2", "black", [] ]
   ],
