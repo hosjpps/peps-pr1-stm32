@@ -8,7 +8,10 @@
 | `PR2_Proteus/` | ПР2 «Подключение внешней памяти и периферии» — EEPROM 24LC64 и DS1307 по I²C | ячейка 0x0040, байт 0x78, регистр DS1307 — минуты (0x01) |
 | `PR3_Proteus/` | ПР3 «Формирование интервалов таймером TIM2» | T1 = 90 мс, T2 = 45 мс, диагностика CEN = 0 |
 | `PR4_Proteus/` | ПР4 «Последовательный обмен» — USART1 | 38400 бит/с, опрос, команда E, диагностика «PA9 как обычный GPIO» |
+| `PR5_Proteus/` | ПР5 «Отображение информации в микроконтроллерных системах» — семисегментный индикатор, STM32F103C8 и ATmega32 | цифры 3-1-4-1, прямой порядок, 450 мс, диагностика «поменять линии a и g» |
+| `PR6_Proteus/` | ПР6 «Цифро-аналоговое преобразование на матрице R–2R» — STM32F103C8 и ATmega32 | коды 95, 152, 226, шаг пилы 1 мс, диагностика «заменить один R на 2R» |
 | `LAB2_7seg/` | ЛР2 «Порты ввода/вывода. Управление семисегментным индикатором» — STM32F100, PA0–PA7 сегменты, PC0–PC3 катоды, PB0 переключатель | статика, динамика 2026, переключение 2026 ↔ 2006, точка dp, счётчик ММ.СС |
+| `LAB3_logic/` | ЛР3 «Генератор логических уровней» — STM32F100: вход с подтяжкой и плавающий вход, S1–S4 → десятичное число на индикаторе, задания 1–4 | — |
 | `tools/` | построение схем и отчётов | |
 
 ## Состав
@@ -54,4 +57,12 @@ cd PR4_Proteus/firmware && make && uv run --with unicorn --with pyelftools pytho
 ```sh
 cd LAB2_7seg/firmware && make && uv run --with unicorn --with pyelftools python emulate_7seg.py \
   && uv run --with matplotlib python plot_7seg.py && cd ../schematic && python3 draw.py
+```
+
+ПР5, ПР6, ЛР3 (программы для ATmega32 в `PR5_Proteus/atmega32/` и `PR6_Proteus/atmega32/` проверены расчётом, avr-gcc не использовался):
+
+```sh
+cd PR5_Proteus/firmware && make && uv run --with unicorn --with pyelftools --with matplotlib python emulate_display.py
+cd PR6_Proteus/firmware && make && uv run --with unicorn --with pyelftools --with numpy python emulate_dac.py
+cd LAB3_logic/firmware && make && uv run --with unicorn --with pyelftools python emulate_lab3.py
 ```
