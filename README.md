@@ -10,6 +10,8 @@
 | `PR4_Proteus/` | ПР4 «Последовательный обмен» — USART1 | 38400 бит/с, опрос, команда E, диагностика «PA9 как обычный GPIO» |
 | `PR5_Proteus/` | ПР5 «Отображение информации в микроконтроллерных системах» — семисегментный индикатор, STM32F103C8 и ATmega32 | цифры 3-1-4-1, прямой порядок, 450 мс, диагностика «поменять линии a и g» |
 | `PR6_Proteus/` | ПР6 «Цифро-аналоговое преобразование на матрице R–2R» — STM32F103C8 и ATmega32 | коды 95, 152, 226, шаг пилы 1 мс, диагностика «заменить один R на 2R» |
+| `PR7_Proteus/` | ПР7 «Исследование аналого-цифрового преобразования» — ADC1 STM32F103C8, вывод через USART1 | канал PA4/ADC1_IN4, уровни 10; 50; 90 %, опрос, диагностика «терминал 4800» |
+| `PR8_Proteus/` | ПР8 «Исследование широтно-импульсной модуляции» — TIM2_CH2 STM32F103C8 | 400 Гц, D1 = 30 %, D2 = 80 %, выход PA1, диагностика «инвертирующий режим» |
 | `LAB2_7seg/` | ЛР2 «Порты ввода/вывода. Управление семисегментным индикатором» — STM32F100, PA0–PA7 сегменты, PC0–PC3 катоды, PB0 переключатель | статика, динамика 2026, переключение 2026 ↔ 2006, точка dp, счётчик ММ.СС |
 | `LAB3_logic/` | ЛР3 «Генератор логических уровней» — STM32F100: вход с подтяжкой и плавающий вход, S1–S4 → десятичное число на индикаторе, задания 1–4 | — |
 | `tools/` | построение схем и отчётов | |
@@ -65,4 +67,6 @@ cd LAB2_7seg/firmware && make && uv run --with unicorn --with pyelftools python 
 cd PR5_Proteus/firmware && make && uv run --with unicorn --with pyelftools --with matplotlib python emulate_display.py
 cd PR6_Proteus/firmware && make && uv run --with unicorn --with pyelftools --with numpy python emulate_dac.py
 cd LAB3_logic/firmware && make && uv run --with unicorn --with pyelftools python emulate_lab3.py
+cd PR7_Proteus/firmware && make && uv run --with unicorn --with pyelftools --with numpy python emulate_adc.py
+cd PR8_Proteus/firmware && make && uv run --with unicorn --with pyelftools python emulate_pwm.py
 ```
